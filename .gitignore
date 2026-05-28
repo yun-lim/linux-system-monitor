@@ -1,0 +1,6 @@
+*.log
+*.out
+.DS_Store
+__pycache__/
+agent-app/
+docs/evidence-output.txt

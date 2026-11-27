@@ -1,7 +1,12 @@
 #!/usr/bin/env bash
 set -u
 
-APP_PATTERN="${APP_PATTERN:-agent_app.py}"
+# cron은 PATH가 /usr/bin:/bin 뿐이라 ufw(/usr/sbin) 등을 못 찾으므로 고정한다.
+export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+
+# 제공 앱은 PyInstaller 바이너리(agent-app-linux-arm64 / agent-app-linux-x86)라
+# 프로세스 명령줄에 agent_app.py 대신 이 파일명이 보인다.
+APP_PATTERN="${APP_PATTERN:-agent-app-linux}"
 APP_PORT="${APP_PORT:-15034}"
 LOG_FILE="${LOG_FILE:-/var/log/agent-app/monitor.log}"
 LOG_DIR="$(dirname "$LOG_FILE")"
@@ -32,14 +37,13 @@ rotate_logs_if_needed() {
 
   local size
   size="$(wc -c < "$LOG_FILE" 2>/dev/null || printf '0')"
-  [ "$size" -gt "$MAX_LOG_SIZE_BYTES" ] || return 0
+  [ "$size" -ge "$MAX_LOG_SIZE_BYTES" ] || return 0
 
-  local i
-  if [ -f "$LOG_FILE.$MAX_LOG_FILES" ]; then
-    rm -f "$LOG_FILE.$MAX_LOG_FILES"
-  fi
+  # 현재 파일 1개 + 백업 .1 ~ .(MAX_LOG_FILES-1) = 총 MAX_LOG_FILES개만 유지한다.
+  local i last=$((MAX_LOG_FILES - 1))
+  rm -f "$LOG_FILE.$last"
 
-  i=$((MAX_LOG_FILES - 1))
+  i=$((last - 1))
   while [ "$i" -ge 1 ]; do
     if [ -f "$LOG_FILE.$i" ]; then
       mv "$LOG_FILE.$i" "$LOG_FILE.$((i + 1))"
@@ -53,7 +57,10 @@ rotate_logs_if_needed() {
 }
 
 find_app_pid() {
-  pgrep -f "$APP_PATTERN" | head -n 1
+  # -f 는 전체 명령줄을 검사하므로 `grep agent-app-linux` 같은 다른 명령도 걸린다.
+  # 그래서 명령줄의 "첫 단어(실행 파일)"가 패턴으로 시작할 때만 인정한다.
+  # -o: 가장 오래된(부모) 프로세스 1개. PyInstaller는 부모/자식 2개가 뜬다.
+  pgrep -o -f "^([^ ]*/)?${APP_PATTERN}"
 }
 
 check_port_listening() {
@@ -72,7 +79,15 @@ check_port_listening() {
 
 firewall_status() {
   if command_exists ufw; then
-    if ufw status 2>/dev/null | awk 'tolower($0) ~ /^status:[[:space:]]+active$/ { found=1 } END { exit !found }'; then
+    # `ufw status`는 root 전용이라 cron(agent-admin)에서는 항상 실패한다.
+    # 일반 계정일 때는 `ufw enable/disable`이 바꾸는 설정값(ENABLED=yes)을 읽어 판단한다.
+    local ufw_active=1
+    if [ "$(id -u)" -eq 0 ]; then
+      ufw status 2>/dev/null | grep -qi '^Status: active' && ufw_active=0
+    else
+      grep -qi '^ENABLED=yes' /etc/ufw/ufw.conf 2>/dev/null && ufw_active=0
+    fi
+    if [ "$ufw_active" -eq 0 ]; then
       printf 'UFW status... [OK] active\n'
     else
       print_warning 'UFW is not active'
@@ -192,8 +207,12 @@ main() {
     print_warning "DISK threshold exceeded (${disk}% > ${DISK_THRESHOLD}%)"
   fi
 
-  mkdir -p "$LOG_DIR"
+  if [ ! -d "$LOG_DIR" ] || [ ! -w "$LOG_DIR" ]; then
+    print_error "Log directory is missing or not writable: $LOG_DIR"
+    exit 1
+  fi
   rotate_logs_if_needed
+  # >> : 기존 내용을 지우지 않고 끝에 덧붙인다 (> 는 매번 파일을 비운다).
   printf '[%s] PID:%s CPU:%s%% MEM:%s%% DISK_USED:%s%%\n' "$timestamp" "$pid" "$cpu" "$mem" "$disk" >> "$LOG_FILE"
   printf '\n[INFO] Log appended: %s\n' "$LOG_FILE"
 }

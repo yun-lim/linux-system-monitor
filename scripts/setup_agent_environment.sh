@@ -45,7 +45,8 @@ configure_ssh() {
     printf '\nPermitRootLogin no\n' >> "$config"
   fi
 
-  systemctl restart sshd 2>/dev/null || systemctl restart ssh
+  sshd -t
+  systemctl restart ssh 2>/dev/null || systemctl restart sshd
 }
 
 configure_firewall() {
@@ -60,6 +61,7 @@ configure_firewall() {
   ufw allow "$SSH_PORT/tcp"
   ufw allow "$AGENT_PORT/tcp"
   ufw --force enable
+  systemctl enable --now ufw
 }
 
 configure_users_and_dirs() {
@@ -76,6 +78,10 @@ configure_users_and_dirs() {
   ensure_user agent-test agent-common
 
   mkdir -p "$AGENT_HOME/upload_files" "$AGENT_HOME/api_keys" "$AGENT_HOME/bin" "$LOG_DIR"
+
+  # Ubuntu 22.04는 홈 디렉토리가 750이라 dev/test가 $AGENT_HOME까지 들어갈 수 없다.
+  # 목록 보기(r) 없이 통과(x)만 agent-common에 허용한다.
+  setfacl -m g:agent-common:--x "$(dirname "$AGENT_HOME")"
 
   chown agent-admin:agent-common "$AGENT_HOME"
   chmod 750 "$AGENT_HOME"
@@ -96,15 +102,29 @@ configure_app_files() {
   printf 'agent_api_key_test\n' > "$AGENT_HOME/api_keys/t_secret.key"
   chown agent-admin:agent-core "$AGENT_HOME/api_keys/t_secret.key"
   chmod 640 "$AGENT_HOME/api_keys/t_secret.key"
+  # 제공 앱(linux_pbl_v2)은 AGENT_KEY_PATH를 "디렉토리"로 받고 그 안의 secret.key를 읽는다.
+  # 미션 문서의 파일명(t_secret.key)을 원본으로 두고, 앱이 찾는 이름은 심볼릭 링크로 맞춘다.
+  ln -sfn t_secret.key "$AGENT_HOME/api_keys/secret.key"
+  chown -h agent-admin:agent-core "$AGENT_HOME/api_keys/secret.key"
 
   install -o agent-dev -g agent-core -m 750 "$REPO_ROOT/bin/monitor.sh" "$AGENT_HOME/bin/monitor.sh"
-  install -o agent-dev -g agent-core -m 750 "$REPO_ROOT/bin/report.sh" "$AGENT_HOME/bin/report.sh"
+
+  local app_bin
+  case "$(uname -m)" in
+    aarch64|arm64) app_bin="agent-app-linux-arm64" ;;
+    *) app_bin="agent-app-linux-x86" ;;
+  esac
+  if [ -f "$REPO_ROOT/agent-app/$app_bin" ]; then
+    install -o agent-admin -g agent-admin -m 750 "$REPO_ROOT/agent-app/$app_bin" "$AGENT_HOME/$app_bin"
+  else
+    echo "[WARN] $REPO_ROOT/agent-app/$app_bin 이 없습니다. agent-app.zip을 agent-app/에 풀어 두세요." >&2
+  fi
 
   cat > /etc/profile.d/agent-app.sh <<ENV
 export AGENT_HOME=$AGENT_HOME
 export AGENT_PORT=$AGENT_PORT
 export AGENT_UPLOAD_DIR=$AGENT_HOME/upload_files
-export AGENT_KEY_PATH=$AGENT_HOME/api_keys/t_secret.key
+export AGENT_KEY_PATH=$AGENT_HOME/api_keys
 export AGENT_LOG_DIR=$LOG_DIR
 ENV
   chmod 644 /etc/profile.d/agent-app.sh
@@ -114,9 +134,10 @@ configure_cron() {
   local cron_line="* * * * * $AGENT_HOME/bin/monitor.sh >> $LOG_DIR/monitor-cron.out 2>&1"
   local current
   current="$(mktemp)"
-  sudo -iu agent-admin crontab -l > "$current" 2>/dev/null || true
+  crontab -u agent-admin -l > "$current" 2>/dev/null || true
   grep -F "$AGENT_HOME/bin/monitor.sh" "$current" >/dev/null || printf '%s\n' "$cron_line" >> "$current"
-  sudo -iu agent-admin crontab "$current"
+  # 임시 파일은 root 소유(600)라 agent-admin이 못 읽으므로 표준입력으로 넘긴다.
+  crontab -u agent-admin - < "$current"
   rm -f "$current"
 }
 

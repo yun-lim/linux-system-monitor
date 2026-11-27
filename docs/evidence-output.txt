@@ -1,0 +1,269 @@
+# 시스템 관제 자동화 스크립트 개발 증거 출력
+Collected at: 2026-11-27 18:49:35 KST
+Host: agent-lab
+Kernel: Linux agent-lab 7.0.14-orbstack-00380-ga7e0a2dc9535 #1 SMP PREEMPT Fri Aug  7 03:48:40 UTC 2026 aarch64 aarch64 aarch64 GNU/Linux
+
+===== OS 버전 =====
+$ grep PRETTY_NAME /etc/os-release
+PRETTY_NAME="Ubuntu 22.04.5 LTS"
+[exit:0]
+
+===== SSH 설정 확인 =====
+$ sudo sshd -T | grep -E '^(port|permitrootlogin) '
+port 20022
+permitrootlogin no
+[exit:0]
+
+===== SSH 리슨 포트 확인 (22는 없어야 함) =====
+$ sudo ss -tulnp | grep sshd
+tcp   LISTEN 0      128                0.0.0.0:20022      0.0.0.0:*    users:(("sshd",pid=6310,fd=3))           
+tcp   LISTEN 0      128                   [::]:20022         [::]:*    users:(("sshd",pid=6310,fd=4))           
+[exit:0]
+
+===== Root 원격 로그인 차단 확인 =====
+$ ssh -p 20022 -o BatchMode=yes -o StrictHostKeyChecking=no -o ConnectTimeout=5 root@127.0.0.1 true; sleep 1; sudo journalctl -u ssh --no-pager -n 3 -o cat
+root@127.0.0.1: Permission denied (publickey,password).
+Started OpenBSD Secure Shell server.
+Connection closed by authenticating user root 127.0.0.1 port 58040 [preauth]
+Connection closed by authenticating user root 127.0.0.1 port 60834 [preauth]
+[exit:0]
+
+===== UFW 상태 확인 =====
+$ sudo ufw status verbose
+Status: active
+Logging: on (low)
+Default: deny (incoming), allow (outgoing), deny (routed)
+New profiles: skip
+
+To                         Action      From
+--                         ------      ----
+20022/tcp                  ALLOW IN    Anywhere                  
+15034/tcp                  ALLOW IN    Anywhere                  
+20022/tcp (v6)             ALLOW IN    Anywhere (v6)             
+15034/tcp (v6)             ALLOW IN    Anywhere (v6)             
+
+[exit:0]
+
+===== 계정/그룹 확인 =====
+$ id agent-admin && id agent-dev && id agent-test && getent group agent-common agent-core
+uid=1000(agent-admin) gid=1002(agent-admin) groups=1002(agent-admin),1000(agent-common),1001(agent-core)
+uid=1001(agent-dev) gid=1003(agent-dev) groups=1003(agent-dev),1000(agent-common),1001(agent-core)
+uid=1002(agent-test) gid=1004(agent-test) groups=1004(agent-test),1000(agent-common)
+agent-common:x:1000:agent-admin,agent-dev,agent-test
+agent-core:x:1001:agent-admin,agent-dev
+[exit:0]
+
+===== 디렉토리 권한 확인 =====
+$ sudo ls -ld /home/agent-admin/agent-app /home/agent-admin/agent-app/upload_files /home/agent-admin/agent-app/api_keys /home/agent-admin/agent-app/bin /var/log/agent-app
+drwxr-x---  1 agent-admin agent-common 88 Nov 27 18:47 /home/agent-admin/agent-app
+drwxrws---+ 1 agent-admin agent-core   44 Nov 27 18:47 /home/agent-admin/agent-app/api_keys
+drwxr-s---  1 agent-admin agent-core   20 Nov 27 18:47 /home/agent-admin/agent-app/bin
+drwxrws---+ 1 agent-admin agent-common  0 Nov 27 18:48 /home/agent-admin/agent-app/upload_files
+drwxrws---+ 1 agent-admin agent-core   80 Nov 27 18:46 /var/log/agent-app
+[exit:0]
+
+===== ACL 확인 =====
+$ sudo getfacl -p /home/agent-admin /home/agent-admin/agent-app/upload_files /home/agent-admin/agent-app/api_keys /var/log/agent-app
+# file: /home/agent-admin
+# owner: agent-admin
+# group: agent-admin
+user::rwx
+group::r-x
+group:agent-common:--x
+mask::r-x
+other::---
+
+# file: /home/agent-admin/agent-app/upload_files
+# owner: agent-admin
+# group: agent-common
+# flags: -s-
+user::rwx
+group::rwx
+group:agent-common:rwx
+mask::rwx
+other::---
+default:user::rwx
+default:group::rwx
+default:group:agent-common:rwx
+default:mask::rwx
+default:other::---
+
+# file: /home/agent-admin/agent-app/api_keys
+# owner: agent-admin
+# group: agent-core
+# flags: -s-
+user::rwx
+group::rwx
+group:agent-core:rwx
+mask::rwx
+other::---
+default:user::rwx
+default:group::rwx
+default:group:agent-core:rwx
+default:mask::rwx
+default:other::---
+
+# file: /var/log/agent-app
+# owner: agent-admin
+# group: agent-core
+# flags: -s-
+user::rwx
+group::rwx
+group:agent-core:rwx
+mask::rwx
+other::---
+default:user::rwx
+default:group::rwx
+default:group:agent-core:rwx
+default:mask::rwx
+default:other::---
+
+[exit:0]
+
+===== 키 파일 확인 =====
+$ sudo ls -l /home/agent-admin/agent-app/api_keys && sudo cat /home/agent-admin/agent-app/api_keys/t_secret.key
+total 8
+lrwxrwxrwx  1 agent-admin agent-core 12 Nov 27 18:47 secret.key -> t_secret.key
+-rw-r-----+ 1 agent-admin agent-core 19 Nov 27 18:47 t_secret.key
+agent_api_key_test
+[exit:0]
+
+===== 권한 정책 동작 확인 (agent-test) =====
+$ sudo -u agent-test touch /home/agent-admin/agent-app/upload_files/.probe && echo 'upload_files write: OK'; sudo rm -f /home/agent-admin/agent-app/upload_files/.probe; sudo -u agent-test cat /home/agent-admin/agent-app/api_keys/t_secret.key; sudo -u agent-test touch /var/log/agent-app/.probe
+upload_files write: OK
+cat: /home/agent-admin/agent-app/api_keys/t_secret.key: Permission denied
+touch: cannot touch '/var/log/agent-app/.probe': Permission denied
+[exit:1]
+
+===== 권한 정책 동작 확인 (agent-dev) =====
+$ sudo -u agent-dev cat /home/agent-admin/agent-app/api_keys/t_secret.key && sudo -u agent-dev test -w /var/log/agent-app && echo 'log dir write: OK'
+agent_api_key_test
+log dir write: OK
+[exit:0]
+
+===== 환경 변수 파일 확인 =====
+$ cat /etc/profile.d/agent-app.sh
+export AGENT_HOME=/home/agent-admin/agent-app
+export AGENT_PORT=15034
+export AGENT_UPLOAD_DIR=/home/agent-admin/agent-app/upload_files
+export AGENT_KEY_PATH=/home/agent-admin/agent-app/api_keys
+export AGENT_LOG_DIR=/var/log/agent-app
+[exit:0]
+
+===== agent-admin 환경 변수 확인 =====
+$ sudo -iu agent-admin env | grep '^AGENT_' | sort
+AGENT_HOME=/home/agent-admin/agent-app
+AGENT_KEY_PATH=/home/agent-admin/agent-app/api_keys
+AGENT_LOG_DIR=/var/log/agent-app
+AGENT_PORT=15034
+AGENT_UPLOAD_DIR=/home/agent-admin/agent-app/upload_files
+[exit:0]
+
+===== 앱 Boot Sequence 출력 =====
+$ head -n 16 /tmp/agent-app.out
+>>> Starting Agent Boot Sequence...
+[1/5] Checking User Account               [OK]
+   ... Running as service user 'agent-admin' (uid=1000)
+[2/5] Verifying Environment Variables     [OK]
+   ... All required Envs correct
+[3/5] Checking Required Files             [OK]
+   ... Verified 'secret.key' with correct key string.
+[4/5] Checking Port Availability          [OK]
+   ... Port 15034 is available.
+[5/5] Verifying Log Permission            [OK]
+   ... Log directory is writable: /var/log/agent-app
+------------------------------------------------------------
+All Boot Checks Passed!
+Agent READY
+2026-11-27 18:47:39,482 [INFO] [SafetyGuard] Process priority lowered (nice=10).
+2026-11-27 18:47:39,482 [INFO] Agent listening at port 15034
+[exit:0]
+
+===== 앱 프로세스/포트 15034 리슨 확인 =====
+$ ps -o pid,ppid,user,args -C agent-app-linux; sudo ss -tulnp | grep ':15034'
+    PID    PPID USER     COMMAND
+   7690    7689 agent-a+ ./agent-app-linux-arm64
+   7692    7690 agent-a+ ./agent-app-linux-arm64
+tcp   LISTEN 0      1                  0.0.0.0:15034      0.0.0.0:*    users:(("agent-app-linux",pid=7692,fd=4))
+[exit:0]
+
+===== monitor.sh 파일 권한 확인 =====
+$ sudo ls -l /home/agent-admin/agent-app/bin/monitor.sh
+-rwxr-x--- 1 agent-dev agent-core 6485 Nov 27 18:47 /home/agent-admin/agent-app/bin/monitor.sh
+[exit:0]
+
+===== monitor.sh 수동 실행 (agent-admin) =====
+$ sudo -iu agent-admin /home/agent-admin/agent-app/bin/monitor.sh
+====== SYSTEM MONITOR RESULT ======
+
+[HEALTH CHECK]
+Checking process 'agent-app-linux'... [OK] (PID: 7690)
+Checking port 15034... [OK]
+
+[FIREWALL CHECK]
+UFW status... [OK] active
+
+[RESOURCE MONITORING]
+CPU Usage : 5.0%
+MEM Usage : 21.3%
+DISK Used : 22%
+
+[WARNING] MEM threshold exceeded (21.3% > 10%)
+
+[INFO] Log appended: /var/log/agent-app/monitor.log
+[exit:0]
+
+===== agent-admin crontab 확인 =====
+$ sudo crontab -u agent-admin -l
+* * * * * /home/agent-admin/agent-app/bin/monitor.sh >> /var/log/agent-app/monitor-cron.out 2>&1
+[exit:0]
+
+===== cron 자동 누적 확인 (70초 대기 전후 라인 수) =====
+$ sudo wc -l < /var/log/agent-app/monitor.log; sudo tail -n 2 /var/log/agent-app/monitor.log; sleep 70; echo '--- 70초 후 ---'; sudo wc -l < /var/log/agent-app/monitor.log; sudo tail -n 3 /var/log/agent-app/monitor.log
+9
+[2026-11-27 18:49:02] PID:7690 CPU:1.7% MEM:21.1% DISK_USED:22%
+[2026-11-27 18:49:37] PID:7690 CPU:5.0% MEM:21.3% DISK_USED:22%
+--- 70초 후 ---
+10
+[2026-11-27 18:49:02] PID:7690 CPU:1.7% MEM:21.1% DISK_USED:22%
+[2026-11-27 18:49:37] PID:7690 CPU:5.0% MEM:21.3% DISK_USED:22%
+[2026-11-27 18:50:01] PID:7690 CPU:1.2% MEM:21.8% DISK_USED:22%
+[exit:0]
+
+===== monitor.log 최근 라인 =====
+$ sudo tail -n 10 /var/log/agent-app/monitor.log
+[2026-11-27 18:46:01] PID:5182 CPU:0.8% MEM:20.2% DISK_USED:22%
+[2026-11-27 18:46:02] PID:5182 CPU:1.2% MEM:20.4% DISK_USED:22%
+[2026-11-27 18:47:01] PID:5182 CPU:0.4% MEM:21.0% DISK_USED:22%
+[2026-11-27 18:47:37] PID:5182 CPU:0.0% MEM:20.9% DISK_USED:22%
+[2026-11-27 18:47:38] PID:5182 CPU:0.0% MEM:20.7% DISK_USED:22%
+[2026-11-27 18:48:01] PID:7690 CPU:2.9% MEM:20.9% DISK_USED:22%
+[2026-11-27 18:48:11] PID:7690 CPU:0.0% MEM:21.2% DISK_USED:22%
+[2026-11-27 18:49:02] PID:7690 CPU:1.7% MEM:21.1% DISK_USED:22%
+[2026-11-27 18:49:37] PID:7690 CPU:5.0% MEM:21.3% DISK_USED:22%
+[2026-11-27 18:50:01] PID:7690 CPU:1.2% MEM:21.8% DISK_USED:22%
+[exit:0]
+
+===== 로그 로테이션 동작 확인 (임계값을 200B로 낮춘 임시 로그에 40회 기록) =====
+$ T=$(sudo -u agent-admin mktemp -d); for i in $(seq 1 40); do sudo -u agent-admin env LOG_FILE=$T/monitor.log MAX_LOG_SIZE_BYTES=200 /home/agent-admin/agent-app/bin/monitor.sh >/dev/null; done; ls -l $T | sort -k9 -V; echo "files=$(ls $T | wc -l)"; sudo rm -rf $T
+total 40
+-rw-rw---- 1 agent-admin agent-admin 256 Nov 27 18:50 monitor.log
+-rw-rw---- 1 agent-admin agent-admin 256 Nov 27 18:50 monitor.log.1
+-rw-rw---- 1 agent-admin agent-admin 256 Nov 27 18:50 monitor.log.2
+-rw-rw---- 1 agent-admin agent-admin 256 Nov 27 18:50 monitor.log.3
+-rw-rw---- 1 agent-admin agent-admin 256 Nov 27 18:50 monitor.log.4
+-rw-rw---- 1 agent-admin agent-admin 256 Nov 27 18:50 monitor.log.5
+-rw-rw---- 1 agent-admin agent-admin 256 Nov 27 18:50 monitor.log.6
+-rw-rw---- 1 agent-admin agent-admin 256 Nov 27 18:50 monitor.log.7
+-rw-rw---- 1 agent-admin agent-admin 256 Nov 27 18:50 monitor.log.8
+-rw-rw-r-- 1 agent-admin agent-admin 256 Nov 27 18:50 monitor.log.9
+files=10
+[exit:0]
+
+===== 로그 파일 목록 =====
+$ sudo ls -lh /var/log/agent-app
+total 24K
+-rw-rw----+ 1 agent-admin agent-core  15K Nov 27 18:50 agent_app.log
+-rw-rw----+ 1 agent-admin agent-core 1.8K Nov 27 18:50 monitor-cron.out
+-rw-rw----+ 1 agent-admin agent-core  640 Nov 27 18:50 monitor.log
+[exit:0]

@@ -39,7 +39,7 @@ sudo ./scripts/collect_evidence.sh docs/evidence-output.txt
 
 ## 1. 구현 결과
 
-> SSH 포트가 20022로 변경되었고, Root 원격 접속이 차단되었는가?
+### SSH 포트 변경과 Root 접속 차단
 
 SSH 설정은 `setup_agent_environment.sh`의 [`configure_ssh()`](scripts/setup_agent_environment.sh#L32)가 처리합니다.
 - `/etc/ssh/sshd_config`의 `Port`를 20022로, `PermitRootLogin`을 `no`로 바꿉니다.
@@ -49,7 +49,7 @@ SSH 설정은 `setup_agent_environment.sh`의 [`configure_ssh()`](scripts/setup_
 
 `ss -tulnp | grep sshd`로 보면 sshd는 20022에서만 LISTEN하고 22번은 열려 있지 않습니다. root로 접속을 시도하면 `Permission denied`가 나오는 것도 확인했습니다.
 
-> 방화벽이 활성화되어 있고(택1: UFW 또는 firewalld), 20022/tcp와 15034/tcp만 허용되는가?
+### 방화벽(UFW)
 
 방화벽은 Ubuntu에 기본으로 들어 있는 UFW를 골랐습니다.
 
@@ -62,7 +62,7 @@ SSH 설정은 `setup_agent_environment.sh`의 [`configure_ssh()`](scripts/setup_
 
 `sudo ufw status verbose`로 보면 `Status: active`, `Default: deny (incoming)`이고 허용 규칙은 두 포트뿐입니다. IPv4와 v6가 각각 하나씩 표시됩니다.
 
-> agent-admin/dev/test 계정과 agent-common/core 그룹이 요구사항대로 구성되어 있는가?
+### 계정과 그룹
 
 그룹은 두 개를 만들었습니다.
 - **agent-common**: 셋 모두가 속하는 협업용 그룹입니다.
@@ -76,7 +76,7 @@ SSH 설정은 `setup_agent_environment.sh`의 [`configure_ssh()`](scripts/setup_
 
 실제 동작도 확인했습니다. agent-test는 업로드 폴더에는 쓸 수 있지만, 키 파일 읽기와 로그 폴더 쓰기는 `Permission denied`가 납니다.
 
-> 앱이 Boot Sequence 5단계 [OK]를 통과하고 “Agent READY”가 출력되는가?
+### 앱 실행
 
 앱은 root가 아닌 agent-admin으로 실행합니다. 환경 변수는 `/etc/profile.d/agent-app.sh`에 고정해 두었고, `sudo -iu agent-admin`처럼 로그인 셸로 들어가면 자동으로 적용됩니다.
 
@@ -89,7 +89,7 @@ SSH 설정은 `setup_agent_environment.sh`의 [`configure_ssh()`](scripts/setup_
 | `AGENT_KEY_PATH`는 키 파일 경로 | 파일 경로를 주면 `Key Path Mismatch` 오류 | `api_keys` 디렉토리 경로를 지정 |
 | 키 파일명 `t_secret.key` | `secret.key`라는 이름을 찾음 | `t_secret.key`를 원본으로 두고 `secret.key`는 그 파일을 가리키는 심볼릭 링크로 연결 |
 
-> monitor.sh가 프로세스/포트 상태를 점검하고, 비정상 상태에서 exit 1로 종료되는가?
+### monitor.sh Health Check와 종료 코드
 
 monitor.sh는 가장 먼저 Health Check를 합니다.
 - 앱 프로세스가 없으면 그 자리에서 [`exit 1`](bin/monitor.sh#L174)로 끝납니다.
@@ -100,7 +100,7 @@ monitor.sh는 가장 먼저 Health Check를 합니다.
 - **이름만 같고 포트는 열지 않는 가짜 프로세스를 띄웠을 때**: 프로세스는 `[OK]`인데 `Checking port 15034... [FAIL]`이 나오고 종료 코드는 1입니다.
 - **정상일 때**: 종료 코드는 0입니다.
 
-> /var/log/agent-app/monitor.log가 지정 포맷으로 누적 기록되는가?
+### monitor.log 기록
 
 점검이 끝나면 [`printf ... >> "$LOG_FILE"`](bin/monitor.sh#L216)로 한 줄을 덧붙입니다. 한 줄은 다음과 같습니다.
 
@@ -110,7 +110,7 @@ monitor.sh는 가장 먼저 Health Check를 합니다.
 
 `>>`를 썼기 때문에 이전 기록이 지워지지 않고 시간 순서대로 쌓입니다. Health Check에 실패하면 로그를 쓰기 전에 종료하므로, 이 파일에는 "서비스가 살아 있을 때의 자원 수치"만 남습니다.
 
-> cron 매분 실행으로 monitor.log가 자동 증가하는가?
+### cron 자동 실행
 
 cron은 agent-admin 계정의 crontab에 `* * * * *`로 등록했습니다.
 
@@ -124,7 +124,7 @@ cron은 agent-admin 계정의 crontab에 `* * * * *`로 등록했습니다.
 - **`monitor.log`**: 데이터 한 줄씩만 기록합니다.
 - **`monitor-cron.out`**: 콘솔 출력과 에러를 받습니다. cron에서 스크립트가 실패하면 원인이 여기에 남습니다.
 
-> monitor.log 용량 관리(10MB/10개)가 설정되어 있고 동작을 설명할 수 있는가?
+### 로그 용량 관리
 
 용량 관리는 monitor.sh 안의 [`rotate_logs_if_needed()`](bin/monitor.sh#L35)가 맡습니다. 로그를 쓰기 직전에 파일 크기를 보고, 10MB(10,485,760바이트) 이상이면 다음 순서로 회전합니다.
 
@@ -138,7 +138,7 @@ cron은 agent-admin 계정의 crontab에 `* * * * *`로 등록했습니다.
 
 ## 2. 구현 방법
 
-> monitor.sh에서 프로세스 식별(pgrep/ps 등)과 포트 확인(ss/netstat 등)에 사용한 명령과 선택 이유를 설명할 수 있는가?
+### 프로세스와 포트를 확인하는 방법
 
 **프로세스 확인** ([`find_app_pid()`](bin/monitor.sh#L59))
 
@@ -161,7 +161,7 @@ pgrep -o -f "^([^ ]*/)?${APP_PATTERN}"
 
 판단 조건은 tcp이면서 LISTEN이고 `:15034`인 줄이 있는지입니다. LISTEN 여부만 보면 되므로 프로세스 정보(`-p`)는 넣지 않았습니다. `-p`는 root가 아니면 다른 계정 프로세스를 보지 못하기 때문입니다.
 
-> CPU/MEM/DISK 값을 어떤 방식으로 추출/파싱했고, 로그 포맷을 왜 그 형태로 고정했는지 설명할 수 있는가?
+### CPU, MEM, DISK 수집과 로그 형식
 
 **CPU** ([`cpu_usage_percent()`](bin/monitor.sh#L110))
 
@@ -186,7 +186,7 @@ bash의 `-gt`는 정수만 비교할 수 있어서 `21.3 > 10` 같은 소수 비
 - 맨 앞 시각이 `YYYY-MM-DD HH:MM:SS` 형식이라 문자열로 정렬해도 시간 순서가 맞습니다. 특정 시간대만 잘라 보기도 쉽습니다.
 - PID를 같이 남기면 중간에 앱이 재시작됐는지(PID가 바뀌었는지)도 로그만 보고 알 수 있습니다.
 
-> 소유자(agent-dev)와 실행자(agent-admin, cron) 권한 정책을 어떻게 만족시켰는지(소유/그룹/권한) 설명할 수 있는가?
+### monitor.sh 소유자와 실행자 권한
 
 monitor.sh는 `install -o agent-dev -g agent-core -m 750`으로 배치했습니다([코드](scripts/setup_agent_environment.sh#L110)). 그 결과는 `-rwxr-x--- agent-dev agent-core`입니다.
 - **소유자 agent-dev (rwx)**: 수정하고 실행할 수 있습니다.
@@ -199,7 +199,7 @@ monitor.sh는 `install -o agent-dev -g agent-core -m 750`으로 배치했습니�
 
 로그 디렉토리는 `2770`(setgid)과 기본 ACL을 함께 걸었습니다([코드](scripts/setup_agent_environment.sh#L93)). 그래서 cron이 새로 만든 로그 파일도 자동으로 agent-core 그룹이 되고 그룹 쓰기 권한을 갖습니다.
 
-> 용량 기반 로그 관리(10MB/10개)를 어떤 방식(logrotate/스크립트)으로 구현했는지 설명할 수 있는가?
+### 로그 로테이션을 스크립트로 만든 이유
 
 logrotate 대신 스크립트로 직접 구현했습니다.
 
@@ -209,7 +209,7 @@ logrotate는 보통 하루 한 번 cron으로 실행됩니다. 그래서 `size 1
 
 ## 3. 설계 배경
 
-> SSH 포트 변경과 Root 접속 차단이 왜 보안에 효과적인지 위협 모델 관점에서 설명할 수 있는가?
+### SSH 설정이 막아 주는 위협
 
 인터넷에 공개된 서버를 가장 많이 두드리는 것은 특정 대상을 노린 공격자가 아닙니다. 22번 포트에 root 계정으로 비밀번호를 대입해 보는 자동화 봇입니다.
 
@@ -224,7 +224,7 @@ logrotate는 보통 하루 한 번 cron으로 실행됩니다. 그래서 `size 1
 - 일반 계정이 뚫려도 시작 권한이 제한되어 있습니다.
 - 관리 작업은 sudo를 거치므로 누가 어떤 명령을 실행했는지 기록이 남습니다.
 
-> api_keys와 로그 디렉토리를 agent-core로 제한한 이유를 “최소 권한 원칙”으로 설명할 수 있는가?
+### api_keys와 로그 디렉토리를 agent-core로 제한한 이유
 
 최소 권한 원칙은 "일에 필요한 만큼만 권한을 준다"는 것입니다.
 - **api_keys**: 외부 서비스에 접근하는 비밀이라 새어 나가면 바로 사고입니다.
@@ -234,7 +234,7 @@ logrotate는 보통 하루 한 번 cron으로 실행됩니다. 그래서 `size 1
 
 이렇게 나눠 두면 test 계정이 탈취되어도 키와 로그에는 손을 댈 수 없어서 피해가 그 계정의 역할 안에 머뭅니다. 실제로 agent-test로 키 파일을 읽으려 하면 `Permission denied`가 나옵니다.
 
-> “경고는 출력하되 종료하지 않는 항목”(방화벽 비활성/임계치 초과)을 분리한 운영상의 이유를 설명할 수 있는가?
+### 경고와 종료를 나눈 기준
 
 두 종류는 "지금 서비스가 살아 있는가"로 나뉩니다.
 
@@ -248,7 +248,7 @@ logrotate는 보통 하루 한 번 cron으로 실행됩니다. 그래서 `size 1
 
 실제로 `ufw disable` 상태에서 실행하면 `[WARNING] UFW is not active`가 나오지만, 로그는 정상적으로 기록되고 종료 코드는 0입니다.
 
-> 리다이렉션 기호 `>` 와 `>>` 차이를 설명하고, 로그 누적에 `>>`가 필요한 이유를 설명할 수 있는가?
+### `>`와 `>>`
 
 - **`>`**: 파일을 비운 뒤 새로 씁니다.
 - **`>>`**: 기존 내용 끝에 이어 씁니다.
@@ -259,7 +259,7 @@ monitor.sh는 cron으로 매분 새로 실행됩니다. `>`를 쓰면 실행할 
 
 ## 4. 확장과 운영 대응
 
-> 모니터링 대상이 웹 서버(Nginx 등)로 바뀐다면, monitor.sh에서 바꿔야 할 핵심 포인트(프로세스/포트/로그/임계값)를 설명할 수 있는가?
+### 웹 서버(Nginx)를 감시한다면
 
 바꿔야 할 값은 대부분 스크립트 상단 변수나 환경 변수로 빼 두었습니다. 그래서 핵심 로직은 그대로 두고 값만 바꾸면 됩니다.
 
@@ -272,7 +272,7 @@ monitor.sh는 cron으로 매분 새로 실행됩니다. `>`를 쓰면 실행할 
 
 마지막으로 `curl -s -o /dev/null -w '%{http_code}' localhost`로 실제 HTTP 응답 코드를 확인하는 단계를 추가하면 가장 확실합니다.
 
-> “프로세스는 살아있는데 포트가 안 열리는 상황”을 발견했다면, 원인 후보와 확인 순서를 설명할 수 있는가?
+### 프로세스는 있는데 포트가 닫혀 있을 때
 
 이번 과제에서 가짜 프로세스로 재현해 본 상황입니다. 가까운 원인부터 차례로 확인합니다.
 
@@ -282,7 +282,7 @@ monitor.sh는 cron으로 매분 새로 실행됩니다. `>`를 쓰면 실행할 
 4. **초기화 중인지**: 앱이 아직 시작하는 중일 수 있으니 잠시 후 다시 확인합니다.
 5. **방화벽 규칙**: 서버 안에서는 열려 있는데 외부에서만 안 된다면 방화벽 문제입니다.
 
-> 로그가 급증해 디스크가 가득 찰 위험이 있다면, 운영자가 취할 대응(단기/중기)을 설명할 수 있는가?
+### 로그 급증으로 디스크가 찰 위험이 있을 때
 
 **단기: 당장 디스크를 비우기**
 1. `df -h`로 어느 파티션이 찼는지 봅니다.
